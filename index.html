@@ -362,6 +362,85 @@ body {
   text-decoration: line-through;
 }
 
+.cell-rot {
+  font-size: 9.5px;
+  font-weight: 800;
+  border-radius: 5px;
+  padding: 1px 5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+}
+.cell-rot.dong {
+  color: #0f766e;
+  background: #ccfbf1;
+}
+.cell-rot.so {
+  color: #b45309;
+  background: #fef3c7;
+}
+@media (prefers-color-scheme: dark) {
+  .cell-rot.dong { color: #5eead4; background: rgba(20, 184, 166, 0.22); }
+  .cell-rot.so { color: #fcd34d; background: rgba(245, 158, 11, 0.22); }
+}
+
+.rot-box {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.rot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.rot-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+.rot-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.rot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.rot-chip {
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rot-chip.selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.rot-timeline {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.rot-timeline b {
+  color: var(--text);
+  font-weight: 800;
+}
+
 .alarm-banner {
   margin: 10px 14px 4px;
   padding: 11px 13px;
@@ -1047,6 +1126,17 @@ body {
     <label for="dayMemoInput" style="display:block;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px;">메모 (데이·에프터·나이트 적으면 알람 자동 설정)</label>
     <textarea id="dayMemoInput" placeholder="예: 데이, 에프터 대근, 나이트 12시 등"></textarea>
 
+    <div class="rot-box" id="sheetRotBox">
+      <div class="rot-head">
+        <div>
+          <div class="rot-title" id="sheetRotTitle">첫 근무 로테이션</div>
+          <div class="rot-sub" id="sheetRotSub">출근일마다 동1→소1→동2→동3→소2 순서로 한 칸씩</div>
+        </div>
+      </div>
+      <div class="rot-chips" id="sheetRotChips"></div>
+      <div class="rot-timeline" id="sheetRotTimeline"></div>
+    </div>
+
     <div class="alarm-preview-box">
       <div>
         <div class="alarm-preview-txt" id="sheetAlarmTxt">알람 없음</div>
@@ -1095,6 +1185,9 @@ body {
   const DEFAULT_HOURS = 8;
   const DEFAULT_START = { D: '07:30', A: '15:30', N: '23:30' };
   const DEFAULT_LEAD = 40;
+  const DEFAULT_ROT_SEQ = ['동1', '소1', '동2', '동3', '소2'];
+  const DEFAULT_ROT_ANCHOR = '2027-01-01'; // 오늘(2027-01-01) 첫 근무 = 동1
+  const DEFAULT_ROT_START = 0;
 
   const SHIFT_META = {
     D:     { code: 'D', label: '데이', full: 'D (데이)', work: true, color: '#eab308' },
@@ -1442,6 +1535,125 @@ body {
     return SEED_MEMOS[dateStr] || '';
   }
 
+  function getRotSeq() {
+    const raw = lsGet('sc_rot_seq');
+    if (raw) {
+      try {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length >= 1) return arr;
+      } catch {}
+    }
+    return DEFAULT_ROT_SEQ.slice();
+  }
+
+  function getRotAnchor() { return lsGet('sc_rot_anchor') || DEFAULT_ROT_ANCHOR; }
+
+  function getRotAnchorIdx() {
+    const v = parseInt(lsGet('sc_rot_start') || '', 10);
+    const seq = getRotSeq();
+    return Number.isFinite(v) && v >= 0 && v < seq.length ? v : DEFAULT_ROT_START;
+  }
+
+  function isWorkDayForRot(dateStr) {
+    const { shift } = getShiftInfo(dateStr);
+    if (SHIFT_META[shift] && SHIFT_META[shift].work) return true;
+    return Boolean(detectShiftFromMemo(getMemo(dateStr)));
+  }
+
+  function addDaysStr(dateStr, n) {
+    const d = parseDate(dateStr);
+    d.setDate(d.getDate() + n);
+    return fmtDate(d);
+  }
+
+  function getRotOverride(dateStr) {
+    const raw = lsGet(`sc_rot_ov_${dateStr}`);
+    if (raw === null || raw === '') return null;
+    const v = parseInt(raw, 10);
+    const seq = getRotSeq();
+    return Number.isFinite(v) && v >= 0 && v < seq.length ? v : null;
+  }
+
+  // Returns { firstStation, idx, isOverride, seq, schedule: [{time, station}] } or null on non-working days
+  function getRotationInfo(dateStr, shiftOverride, memoOverride) {
+    const seq = getRotSeq();
+    const len = seq.length;
+    const effectiveShift = shiftOverride || getShiftInfo(dateStr).shift;
+    const effectiveMemo = memoOverride !== undefined ? memoOverride : getMemo(dateStr);
+    const isWork = (SHIFT_META[effectiveShift] && SHIFT_META[effectiveShift].work) || Boolean(detectShiftFromMemo(effectiveMemo));
+    if (!isWork) return null;
+
+    const directOv = getRotOverride(dateStr);
+    let idx;
+    let isOverride = false;
+
+    if (directOv !== null) {
+      idx = directOv;
+      isOverride = true;
+    } else {
+      const anchor = getRotAnchor();
+      const anchorIdx = getRotAnchorIdx();
+      const delta = diffDays(dateStr, anchor);
+
+      if (delta === 0) {
+        idx = anchorIdx;
+      } else if (delta > 0) {
+        // Walk forward day by day from anchor; each working day shifts start by +1
+        let cur = anchorIdx;
+        const limit = Math.min(delta, 730);
+        for (let step = 0; step < limit; step++) {
+          const curDs = addDaysStr(anchor, step);
+          const ov = getRotOverride(curDs);
+          if (ov !== null) cur = ov;
+          if (isWorkDayForRot(curDs)) {
+            cur = (cur + 1) % len;
+          }
+        }
+        idx = cur;
+      } else {
+        // Walk backward day by day from anchor
+        let cur = anchorIdx;
+        const limit = Math.min(-delta, 730);
+        for (let step = 1; step <= limit; step++) {
+          const prevDs = addDaysStr(anchor, -step);
+          const ov = getRotOverride(prevDs);
+          if (ov !== null) {
+            cur = ov;
+          } else if (isWorkDayForRot(prevDs)) {
+            cur = ((cur - 1) % len + len) % len;
+          }
+        }
+        idx = cur;
+      }
+    }
+
+    const firstStation = seq[idx];
+    const hours = Math.max(1, Math.round(getHours()));
+    let startCode = effectiveShift;
+    if (startCode !== 'D' && startCode !== 'A' && startCode !== 'N') {
+      startCode = detectShiftFromMemo(effectiveMemo);
+    }
+    const baseTime = startCode ? getTimeLabel(startCode) : '';
+    const schedule = [];
+    for (let h = 0; h < hours; h++) {
+      let labelTime = `${h + 1}교시`;
+      if (baseTime) {
+        const res = subtractMinutes(baseTime, -(h * 60));
+        labelTime = res.time;
+      }
+      schedule.push({ time: labelTime, station: seq[(idx + h) % len] });
+    }
+
+    return {
+      firstStation,
+      idx,
+      isOverride,
+      seq,
+      cls: firstStation.startsWith('소') ? 'so' : 'dong',
+      schedule
+    };
+  }
+
   // Real today
   const now = new Date();
   const TODAY_STR = fmtDate(now);
@@ -1458,6 +1670,7 @@ body {
   let editingDate = null;
   let editingShift = null;
   let editingMuted = false;
+  let editingRotOv = null;
 
   // Toast
   let toastTimer = null;
@@ -1517,7 +1730,12 @@ body {
     qt.appendChild(document.createTextNode('오늘'));
     qt.appendChild(badgeEl(todayInfo.shift, true, todayInfo.isOverride));
     const tAlarm = getAlarmInfo(TODAY_STR);
-    qt.appendChild(document.createTextNode(tAlarm ? `${tAlarm.label} ${tAlarm.startTime} 출근` : todayMeta.label));
+    const tRot = getRotationInfo(TODAY_STR);
+    const tomorrowRot = getRotationInfo(addDaysStr(TODAY_STR, 1));
+    let todayTxt = tAlarm ? `${tAlarm.label} ${tAlarm.startTime}` : todayMeta.label;
+    if (tRot) todayTxt += ` · ${tRot.firstStation}`;
+    if (tomorrowRot) todayTxt += ` (내일 ${tomorrowRot.firstStation})`;
+    qt.appendChild(document.createTextNode(todayTxt));
 
     const qc = document.createElement('div');
     qc.className = 'quick-counts';
@@ -1578,6 +1796,14 @@ body {
         al.className = `cell-alarm${alarm.muted ? ' muted' : ''}`;
         al.textContent = alarm.alarmTime;
         bw.appendChild(al);
+      }
+
+      const rot = getRotationInfo(ds, shift, memo);
+      if (rot) {
+        const rt = document.createElement('div');
+        rt.className = `cell-rot ${rot.cls}`;
+        rt.textContent = rot.firstStation;
+        bw.appendChild(rt);
       }
 
       if (memo) {
@@ -1682,6 +1908,77 @@ body {
   }
 
   // Day Sheet
+  function updateSheetRotPreview() {
+    if (!editingDate) return;
+    const box = document.getElementById('sheetRotBox');
+    const title = document.getElementById('sheetRotTitle');
+    const sub = document.getElementById('sheetRotSub');
+    const chips = document.getElementById('sheetRotChips');
+    const timeline = document.getElementById('sheetRotTimeline');
+    const memoVal = document.getElementById('dayMemoInput').value.trim();
+
+    const isWork = (SHIFT_META[editingShift] && SHIFT_META[editingShift].work) || Boolean(detectShiftFromMemo(memoVal));
+    if (!isWork) {
+      box.style.display = 'none';
+      return;
+    }
+    box.style.display = '';
+
+    const seq = getRotSeq();
+    const rot = editingRotOv !== null
+      ? (() => {
+          const baseRot = getRotationInfo(editingDate, editingShift, memoVal);
+          if (!baseRot) return null;
+          const hours = Math.max(1, Math.round(getHours()));
+          let startCode = editingShift;
+          if (startCode !== 'D' && startCode !== 'A' && startCode !== 'N') startCode = detectShiftFromMemo(memoVal);
+          const baseTime = startCode ? getTimeLabel(startCode) : '';
+          const schedule = [];
+          for (let h = 0; h < hours; h++) {
+            let labelTime = `${h + 1}교시`;
+            if (baseTime) labelTime = subtractMinutes(baseTime, -(h * 60)).time;
+            schedule.push({ time: labelTime, station: seq[(editingRotOv + h) % seq.length] });
+          }
+          return { firstStation: seq[editingRotOv], idx: editingRotOv, isOverride: true, seq, schedule };
+        })()
+      : getRotationInfo(editingDate, editingShift, memoVal);
+
+    if (!rot) {
+      box.style.display = 'none';
+      return;
+    }
+
+    title.textContent = `첫 근무: ${rot.firstStation}${rot.isOverride ? ' (직접 지정)' : ''}`;
+    sub.textContent = '누르면 이 날부터 다음 근무일 순서도 같이 바뀌어요';
+
+    chips.innerHTML = '';
+    const autoBtn = document.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.className = `rot-chip${editingRotOv === null ? ' selected' : ''}`;
+    autoBtn.textContent = '자동';
+    autoBtn.addEventListener('click', () => {
+      editingRotOv = null;
+      updateSheetRotPreview();
+    });
+    chips.appendChild(autoBtn);
+
+    seq.forEach((st, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rot-chip${(editingRotOv !== null ? editingRotOv === i : false) ? ' selected' : ''}`;
+      btn.textContent = st;
+      btn.addEventListener('click', () => {
+        editingRotOv = i;
+        updateSheetRotPreview();
+      });
+      chips.appendChild(btn);
+    });
+
+    timeline.innerHTML = rot.schedule
+      .map((s) => `<span>${s.time} <b>${s.station}</b></span>`)
+      .join(' · ');
+  }
+
   function openDaySheet(ds) {
     editingDate = ds;
     const d = parseDate(ds);
@@ -1689,6 +1986,7 @@ body {
     const pat = getPatternShift(ds);
     editingShift = info.shift;
     editingMuted = isDayAlarmMuted(ds);
+    editingRotOv = getRotOverride(ds);
 
     document.getElementById('sheetTitle').textContent = `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())} (${DOW_KO[d.getDay()]})`;
     const tag = SPECIAL_TAGS[ds];
@@ -1700,11 +1998,15 @@ body {
     document.getElementById('dayMemoInput').value = getMemo(ds);
     renderShiftPicker();
     updateSheetAlarmPreview();
+    updateSheetRotPreview();
     document.getElementById('dayBackdrop').classList.add('open');
   }
 
   document.getElementById('dayMemoInput').addEventListener('input', () => {
-    if (editingDate) updateSheetAlarmPreview();
+    if (editingDate) {
+      updateSheetAlarmPreview();
+      updateSheetRotPreview();
+    }
   });
   document.getElementById('sheetAlarmToggle').addEventListener('click', () => {
     editingMuted = !editingMuted;
@@ -1727,6 +2029,7 @@ body {
         editingShift = code;
         renderShiftPicker();
         updateSheetAlarmPreview();
+        updateSheetRotPreview();
       });
       wrap.appendChild(btn);
     }
@@ -1755,6 +2058,9 @@ body {
 
     if (editingMuted) lsSet(`sc_amute_${editingDate}`, '1');
     else lsRemove(`sc_amute_${editingDate}`);
+
+    if (editingRotOv !== null) lsSet(`sc_rot_ov_${editingDate}`, String(editingRotOv));
+    else lsRemove(`sc_rot_ov_${editingDate}`);
 
     closeDaySheet();
     renderAll();
