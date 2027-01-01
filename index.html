@@ -1574,7 +1574,36 @@ body {
     return Number.isFinite(v) && v >= 0 && v < seq.length ? v : null;
   }
 
-  // Returns { firstStation, idx, isOverride, seq, schedule: [{time, station}] } or null on non-working days
+  function isDongchoCallSlot(shiftCode, hour24, station) {
+    if (station !== '동1' && station !== '동2' && station !== '동3') return false;
+    if (shiftCode === 'A' && station === '동3' && hour24 >= 19) return false;
+    if (shiftCode === 'N' && station === '동3' && hour24 < 7) return false;
+    return true;
+  }
+
+  function buildRotSchedule(firstIdx, effectiveShift, effectiveMemo, seq) {
+    const len = seq.length;
+    const hours = Math.max(1, Math.round(getHours()));
+    let startCode = effectiveShift;
+    if (startCode !== 'D' && startCode !== 'A' && startCode !== 'N') {
+      startCode = detectShiftFromMemo(effectiveMemo);
+    }
+    const baseHourMap = { D: 8, A: 16, N: 0 };
+    const startH = startCode && baseHourMap[startCode] !== undefined ? baseHourMap[startCode] : null;
+    const schedule = [];
+    for (let h = 0; h < hours; h++) {
+      const station = seq[(firstIdx + h) % len];
+      const hour24 = startH !== null ? (startH + h) % 24 : null;
+      const callTime = hour24 !== null ? `${pad2((hour24 + 23) % 24)}:50` : '';
+      const timeLabel = hour24 !== null ? `${pad2(hour24)}:00` : `${h + 1}교시`;
+      const call = hour24 !== null ? isDongchoCallSlot(startCode, hour24, station) : false;
+      const excluded = (station === '동3' && hour24 !== null && !call);
+      schedule.push({ time: timeLabel, callTime, station, call, excluded });
+    }
+    return schedule;
+  }
+
+  // Returns { firstStation, idx, isOverride, seq, schedule } or null on non-working days
   function getRotationInfo(dateStr, shiftOverride, memoOverride) {
     const seq = getRotSeq();
     const len = seq.length;
@@ -1628,21 +1657,7 @@ body {
     }
 
     const firstStation = seq[idx];
-    const hours = Math.max(1, Math.round(getHours()));
-    let startCode = effectiveShift;
-    if (startCode !== 'D' && startCode !== 'A' && startCode !== 'N') {
-      startCode = detectShiftFromMemo(effectiveMemo);
-    }
-    const baseTime = startCode ? getTimeLabel(startCode) : '';
-    const schedule = [];
-    for (let h = 0; h < hours; h++) {
-      let labelTime = `${h + 1}교시`;
-      if (baseTime) {
-        const res = subtractMinutes(baseTime, -(h * 60));
-        labelTime = res.time;
-      }
-      schedule.push({ time: labelTime, station: seq[(idx + h) % len] });
-    }
+    const schedule = buildRotSchedule(idx, effectiveShift, effectiveMemo, seq);
 
     return {
       firstStation,
@@ -1927,18 +1942,7 @@ body {
     const seq = getRotSeq();
     const rot = editingRotOv !== null
       ? (() => {
-          const baseRot = getRotationInfo(editingDate, editingShift, memoVal);
-          if (!baseRot) return null;
-          const hours = Math.max(1, Math.round(getHours()));
-          let startCode = editingShift;
-          if (startCode !== 'D' && startCode !== 'A' && startCode !== 'N') startCode = detectShiftFromMemo(memoVal);
-          const baseTime = startCode ? getTimeLabel(startCode) : '';
-          const schedule = [];
-          for (let h = 0; h < hours; h++) {
-            let labelTime = `${h + 1}교시`;
-            if (baseTime) labelTime = subtractMinutes(baseTime, -(h * 60)).time;
-            schedule.push({ time: labelTime, station: seq[(editingRotOv + h) % seq.length] });
-          }
+          const schedule = buildRotSchedule(editingRotOv, editingShift, memoVal, seq);
           return { firstStation: seq[editingRotOv], idx: editingRotOv, isOverride: true, seq, schedule };
         })()
       : getRotationInfo(editingDate, editingShift, memoVal);
@@ -1975,7 +1979,11 @@ body {
     });
 
     timeline.innerHTML = rot.schedule
-      .map((s) => `<span>${s.time} <b>${s.station}</b></span>`)
+      .map((s) => {
+        if (s.call) return `<span>${s.time} <b>${s.station}</b>(📞${s.callTime})</span>`;
+        if (s.excluded) return `<span>${s.time} ${s.station}(알림제외)</span>`;
+        return `<span>${s.time} <b>${s.station}</b></span>`;
+      })
       .join(' · ');
   }
 
