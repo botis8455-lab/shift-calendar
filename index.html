@@ -777,6 +777,80 @@ body {
 }
 .sheet textarea:focus { outline: none; border-color: var(--accent); }
 
+/* Full-screen Loud Math Alarm Overlay */
+.alarm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #dc2626;
+  color: #ffffff;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+  text-align: center;
+  animation: alarmFlash 0.65s steps(2, end) infinite;
+}
+.alarm-overlay.open { display: flex; }
+@keyframes alarmFlash {
+  0% { background: #dc2626; }
+  50% { background: #b91c1c; }
+  100% { background: #ea580c; }
+}
+.alarm-ov-title { font-size: 20px; font-weight: 900; letter-spacing: 0.02em; margin-bottom: 4px; }
+.alarm-ov-time { font-size: 46px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.05; margin-bottom: 6px; }
+.alarm-ov-sub { font-size: 14px; font-weight: 700; opacity: 0.92; margin-bottom: 18px; }
+.math-card {
+  width: 100%;
+  max-width: 340px;
+  background: rgba(15, 23, 42, 0.92);
+  border-radius: 20px;
+  padding: 18px 16px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+}
+.math-q { font-size: 32px; font-weight: 900; letter-spacing: 0.03em; margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+.math-ans {
+  width: 100%;
+  height: 52px;
+  border-radius: 12px;
+  background: #1e293b;
+  border: 2px solid #475569;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.math-ans.wrong { border-color: #f87171; animation: shake 0.3s linear; }
+@keyframes shake {
+  0%,100% { transform: translateX(0); }
+  25% { transform: translateX(-8px); }
+  75% { transform: translateX(8px); }
+}
+.math-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.pad-btn {
+  height: 54px;
+  border: none;
+  border-radius: 12px;
+  background: #334155;
+  color: #ffffff;
+  font-size: 22px;
+  font-weight: 800;
+  font-family: var(--font);
+  cursor: pointer;
+}
+.pad-btn:active { background: #475569; transform: scale(0.96); }
+.pad-btn.ok { background: #22c55e; color: #052e16; font-size: 16px; }
+.pad-btn.del { background: #475569; font-size: 16px; }
+
 .toast {
   position: fixed;
   left: 50%;
@@ -907,7 +981,7 @@ body {
         <div class="note-box">미니앱 화면을 닫아도 실제 아이폰 알림으로 울리려면 아래 <b>아이폰 캘린더(.ics)</b>를 저장해 추가하거나, 피클에게 미리알림·푸시 등록을 맡겨 주세요!</div>
         <div class="btn-row">
           <a class="btn btn-primary" href="prompt:내 근무달력 기준으로 앞으로 출근 40분 전 알람을 아이폰 미리알림이나 알림으로 등록해 줘.">피클 알람 동기화</a>
-          <button class="btn btn-secondary" id="testChimeBtn">알람음 테스트</button>
+          <button class="btn btn-danger" id="testChimeBtn">초강력 알람 테스트</button>
         </div>
       </div>
       <div class="card">
@@ -984,6 +1058,30 @@ body {
     <div class="btn-row">
       <button class="btn btn-secondary" id="revertDayBtn">패턴대로 복원</button>
       <button class="btn btn-primary" id="saveDayBtn">저장</button>
+    </div>
+  </div>
+</div>
+
+<div class="alarm-overlay" id="alarmOverlay" role="alertdialog" aria-modal="true">
+  <div class="alarm-ov-title" id="alarmOvTitle">일어나세요! 출근 준비!</div>
+  <div class="alarm-ov-time" id="alarmOvTime">06:50</div>
+  <div class="alarm-ov-sub" id="alarmOvSub">문제를 맞혀야 알람이 꺼집니다</div>
+  <div class="math-card">
+    <div class="math-q" id="mathQ">47 + 38 = ?</div>
+    <div class="math-ans" id="mathAns">?</div>
+    <div class="math-pad" id="mathPad">
+      <button type="button" class="pad-btn" data-k="1">1</button>
+      <button type="button" class="pad-btn" data-k="2">2</button>
+      <button type="button" class="pad-btn" data-k="3">3</button>
+      <button type="button" class="pad-btn" data-k="4">4</button>
+      <button type="button" class="pad-btn" data-k="5">5</button>
+      <button type="button" class="pad-btn" data-k="6">6</button>
+      <button type="button" class="pad-btn" data-k="7">7</button>
+      <button type="button" class="pad-btn" data-k="8">8</button>
+      <button type="button" class="pad-btn" data-k="9">9</button>
+      <button type="button" class="pad-btn del" data-k="del">지우기</button>
+      <button type="button" class="pad-btn" data-k="0">0</button>
+      <button type="button" class="pad-btn ok" data-k="ok">확인</button>
     </div>
   </div>
 </div>
@@ -1146,33 +1244,182 @@ body {
       muted: isDayAlarmMuted(dateStr)
     };
   }
-  function playChime() {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) {
-      showToast('이 기기에서는 미리듣기가 제한돼요');
-      return;
+  // ---- Loud Wake-Up Siren + Math Puzzle Engine ----
+  let sirenCtx = null;
+  let sirenTimer = null;
+  let vibTimer = null;
+  let alarmActive = false;
+  let mathAnswer = 0;
+  let mathInput = '';
+  let lastTriggeredKey = '';
+
+  function makeMathProblem() {
+    const type = Math.floor(Math.random() * 3);
+    let a, b, q, ans;
+    if (type === 0) {
+      a = 20 + Math.floor(Math.random() * 70);
+      b = 15 + Math.floor(Math.random() * 65);
+      q = `${a} + ${b} = ?`;
+      ans = a + b;
+    } else if (type === 1) {
+      a = 45 + Math.floor(Math.random() * 55);
+      b = 12 + Math.floor(Math.random() * (a - 20));
+      q = `${a} - ${b} = ?`;
+      ans = a - b;
+    } else {
+      a = 6 + Math.floor(Math.random() * 11);
+      b = 3 + Math.floor(Math.random() * 7);
+      q = `${a} × ${b} = ?`;
+      ans = a * b;
     }
+    mathAnswer = ans;
+    mathInput = '';
+    document.getElementById('mathQ').textContent = q;
+    const ansEl = document.getElementById('mathAns');
+    ansEl.textContent = '?';
+    ansEl.classList.remove('wrong');
+  }
+
+  function playSirenBurst() {
+    if (!alarmActive || !sirenCtx) return;
     try {
-      const ctx = new Ctx();
-      const notes = [659.25, 880.0, 1046.5];
-      notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        const t = ctx.currentTime + i * 0.14;
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.36);
-      });
-      setTimeout(() => { try { ctx.close(); } catch {} }, 900);
-    } catch {
-      showToast('소리를 재생할 수 없어요');
+      const t = sirenCtx.currentTime;
+      const osc1 = sirenCtx.createOscillator();
+      const osc2 = sirenCtx.createOscillator();
+      const comp = sirenCtx.createDynamicsCompressor();
+      const gain = sirenCtx.createGain();
+
+      // Harsh penetrating dual-tone klaxon (impossible to sleep through)
+      osc1.type = 'sawtooth';
+      osc2.type = 'square';
+      osc1.frequency.setValueAtTime(920, t);
+      osc1.frequency.linearRampToValueAtTime(1680, t + 0.16);
+      osc1.frequency.linearRampToValueAtTime(920, t + 0.32);
+      osc1.frequency.linearRampToValueAtTime(1820, t + 0.48);
+
+      osc2.frequency.setValueAtTime(1240, t);
+      osc2.frequency.setValueAtTime(1760, t + 0.16);
+      osc2.frequency.setValueAtTime(1120, t + 0.32);
+      osc2.frequency.setValueAtTime(2040, t + 0.48);
+
+      gain.gain.setValueAtTime(0.01, t);
+      gain.gain.linearRampToValueAtTime(0.95, t + 0.02);
+      gain.gain.setValueAtTime(0.95, t + 0.56);
+      gain.gain.linearRampToValueAtTime(0.01, t + 0.62);
+
+      comp.threshold.setValueAtTime(-12, t);
+      comp.ratio.setValueAtTime(12, t);
+
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(comp);
+      comp.connect(sirenCtx.destination);
+
+      osc1.start(t);
+      osc2.start(t);
+      osc1.stop(t + 0.64);
+      osc2.stop(t + 0.64);
+    } catch {}
+  }
+
+  function playWrongBeep() {
+    if (!sirenCtx) return;
+    try {
+      const t = sirenCtx.currentTime;
+      const o = sirenCtx.createOscillator();
+      const g = sirenCtx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.value = 180;
+      g.gain.setValueAtTime(0.5, t);
+      g.gain.exponentialRampToValueAtTime(0.01, t + 0.25);
+      o.connect(g);
+      g.connect(sirenCtx.destination);
+      o.start(t);
+      o.stop(t + 0.26);
+    } catch {}
+  }
+
+  function triggerWakeAlarm(title, timeTxt, subTxt) {
+    if (alarmActive) return;
+    alarmActive = true;
+    document.getElementById('alarmOvTitle').textContent = title || '일어나세요! 출근 준비!';
+    document.getElementById('alarmOvTime').textContent = timeTxt || '';
+    document.getElementById('alarmOvSub').textContent = subTxt || '산수 문제를 맞혀야 알람이 꺼집니다';
+    makeMathProblem();
+    document.getElementById('alarmOverlay').classList.add('open');
+
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      try {
+        sirenCtx = new Ctx();
+        if (sirenCtx.state === 'suspended') sirenCtx.resume();
+        playSirenBurst();
+        sirenTimer = setInterval(playSirenBurst, 700);
+      } catch {}
     }
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate([400, 150, 400, 150]);
+        vibTimer = setInterval(() => { try { navigator.vibrate([400, 150, 400, 150]); } catch {} }, 1200);
+      } catch {}
+    }
+  }
+
+  function stopWakeAlarm() {
+    alarmActive = false;
+    document.getElementById('alarmOverlay').classList.remove('open');
+    if (sirenTimer) { clearInterval(sirenTimer); sirenTimer = null; }
+    if (vibTimer) { clearInterval(vibTimer); vibTimer = null; }
+    if (sirenCtx) { try { sirenCtx.close(); } catch {} sirenCtx = null; }
+    showToast('정답! 알람이 꺼졌어요. 오늘도 화이팅!');
+  }
+
+  document.getElementById('mathPad').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-k]');
+    if (!btn || !alarmActive) return;
+    const k = btn.dataset.k;
+    const ansEl = document.getElementById('mathAns');
+    ansEl.classList.remove('wrong');
+    if (k === 'del') {
+      mathInput = mathInput.slice(0, -1);
+      ansEl.textContent = mathInput || '?';
+    } else if (k === 'ok') {
+      if (mathInput !== '' && Number(mathInput) === mathAnswer) {
+        stopWakeAlarm();
+      } else {
+        mathInput = '';
+        ansEl.textContent = '틀렸어요!';
+        ansEl.classList.add('wrong');
+        playWrongBeep();
+      }
+    } else {
+      if (mathInput.length < 4) mathInput += k;
+      ansEl.textContent = mathInput;
+    }
+  });
+
+  // Auto-check every 15 seconds when app is open
+  setInterval(() => {
+    if (alarmActive) return;
+    const cur = new Date();
+    const hhmm = `${pad2(cur.getHours())}:${pad2(cur.getMinutes())}`;
+    const todayStr = fmtDate(cur);
+    const key = `${todayStr}_${hhmm}`;
+    if (key === lastTriggeredKey) return;
+    const upcoming = findUpcomingAlarms(2);
+    for (const u of upcoming) {
+      const uStr = fmtDate(u.alarmDt);
+      const uTime = `${pad2(u.alarmDt.getHours())}:${pad2(u.alarmDt.getMinutes())}`;
+      if (uStr === todayStr && uTime === hhmm) {
+        lastTriggeredKey = key;
+        triggerWakeAlarm(`${u.label} 출근 ${u.lead}분 전!`, u.alarmTime, `출근 ${u.startTime} · 문제를 맞혀야 꺼져요`);
+        break;
+      }
+    }
+  }, 15000);
+
+  function playChime() {
+    triggerWakeAlarm('초강력 알람 테스트!', '06:50', '문제를 맞혀야 사이렌이 멈춥니다');
   }
 
   function getPatternShift(dateStr) {
@@ -1755,7 +2002,6 @@ body {
 
   document.getElementById('testChimeBtn').addEventListener('click', () => {
     playChime();
-    showToast('알람음 미리듣기 재생 중');
   });
 
   document.getElementById('copyTextBtn').addEventListener('click', () => {
